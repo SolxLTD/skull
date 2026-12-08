@@ -10,6 +10,7 @@ import {
 import { useEffect, useState } from "react";
 
 import AdminLayout from "./AdminLayout";
+import { apiFetch } from "./AuthContext";
 
 function TrendChart({ direction = "up" }) {
   const points =
@@ -94,7 +95,7 @@ function Dashboard() {
   const [stats, setStats] = useState({ total_students: 0, total_classes: 0, attendance_percentage: "0", historical_records: 0 });
 
   useEffect(() => {
-    fetch("http://localhost:5000/api/dashboard")
+    apiFetch("/api/dashboard")
       .then((response) => response.ok ? response.json() : Promise.reject())
       .then((data) => setStats(data.statistics || {}))
       .catch(() => {});

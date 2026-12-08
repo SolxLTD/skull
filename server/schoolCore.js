@@ -4,6 +4,9 @@ import pool from "./db.js";
 
 const router = express.Router();
 const SESSION_SECRET = process.env.SESSION_SECRET || "local-development-secret-change-before-deploying";
+if (process.env.NODE_ENV === "production" && (!process.env.SESSION_SECRET || SESSION_SECRET.length < 32)) {
+  throw new Error("SESSION_SECRET must contain at least 32 characters in production.");
+}
 
 function passwordHash(password, salt = crypto.randomBytes(16).toString("hex")) {
   return `${salt}:${crypto.scryptSync(password, salt, 64).toString("hex")}`;
@@ -23,7 +26,7 @@ function toDateOnly(value) {
 }
 
 function issueToken(user) {
-  const payload = Buffer.from(JSON.stringify({ id: user.id, role: user.role, session_version: user.session_version || 0, exp: Date.now() + 1000 * 60 * 60 * 12 })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ id: user.id, role: user.role, school_id: user.school_id, session_version: user.session_version || 0, exp: Date.now() + 1000 * 60 * 60 * 12 })).toString("base64url");
   const signature = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
@@ -39,18 +42,75 @@ function readToken(token) {
 }
 
 async function getUser(id) {
-  const result = await pool.query(`SELECT id, username, role, staff_id, student_id, display_name, must_change_password, session_version FROM school_users WHERE id = $1 AND active = true`, [id]);
+  const result = await pool.query(`SELECT id, school_id, username, role, staff_id, student_id, display_name, must_change_password, session_version FROM school_users WHERE id = $1 AND active = true`, [id]);
   return result.rows[0] || null;
 }
 
 export async function initialiseSchoolCore() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS schools (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    subdomain_slug TEXT NOT NULL UNIQUE,
+    address TEXT NOT NULL DEFAULT '',
+    active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query("ALTER TABLE schools ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT ''");
+  const initialSchoolName = process.env.INITIAL_SCHOOL_NAME || "SKUL School";
+  const initialSchoolSlug = String(process.env.INITIAL_SCHOOL_SLUG || "default").trim().toLowerCase();
+  const initialSchoolAddress = process.env.INITIAL_SCHOOL_ADDRESS || "";
+  let schoolClassNames;
+  if (process.env.INITIAL_CLASS_NAMES) {
+    try {
+      schoolClassNames = JSON.parse(process.env.INITIAL_CLASS_NAMES);
+    } catch {
+      throw new Error("INITIAL_CLASS_NAMES must be a JSON array of class names.");
+    }
+    if (!Array.isArray(schoolClassNames) || !schoolClassNames.length ||
+      schoolClassNames.some((name) => typeof name !== "string" || !name.trim() || name.trim().length > 120) ||
+      new Set(schoolClassNames.map((name) => name.trim().toLowerCase())).size !== schoolClassNames.length) {
+      throw new Error("INITIAL_CLASS_NAMES must contain unique, non-empty class names up to 120 characters.");
+    }
+    schoolClassNames = schoolClassNames.map((name) => name.trim());
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(initialSchoolSlug)) {
+    throw new Error("INITIAL_SCHOOL_SLUG must contain lowercase letters, numbers, and single hyphens only.");
+  }
+  let initialSchool = await pool.query("SELECT id, active FROM schools ORDER BY id LIMIT 1");
+  if (!initialSchool.rows[0]) {
+    await pool.query(
+      "INSERT INTO schools (name, subdomain_slug, address) VALUES ($1,$2,$3) ON CONFLICT (subdomain_slug) DO NOTHING",
+      [initialSchoolName, initialSchoolSlug, initialSchoolAddress]
+    );
+    initialSchool = await pool.query("SELECT id, active FROM schools ORDER BY id LIMIT 1");
+  }
+  if (!initialSchool.rows[0] || !initialSchool.rows[0].active) {
+    throw new Error("The initial school must exist and be active before the server can start.");
+  }
+  const initialSchoolId = Number(initialSchool.rows[0].id);
+  if (!Number.isSafeInteger(initialSchoolId)) {
+    throw new Error("The initial school's database ID is outside the supported integer range.");
+  }
   await pool.query(`CREATE TABLE IF NOT EXISTS school_users (
-    id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+    id BIGSERIAL PRIMARY KEY, school_id BIGINT NOT NULL DEFAULT ${initialSchoolId} REFERENCES schools(id), username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('principal','admin','teacher','student','parent')),
     display_name TEXT NOT NULL, staff_id TEXT, student_id TEXT, active BOOLEAN NOT NULL DEFAULT true,
     must_change_password BOOLEAN NOT NULL DEFAULT false, session_version INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  await pool.query("ALTER TABLE school_users ADD COLUMN IF NOT EXISTS school_id BIGINT");
+  await pool.query("UPDATE school_users SET school_id=$1 WHERE school_id IS NULL", [initialSchoolId]);
+  await pool.query(`ALTER TABLE school_users ALTER COLUMN school_id SET DEFAULT ${initialSchoolId}`);
+  await pool.query("ALTER TABLE school_users ALTER COLUMN school_id SET NOT NULL");
+  await pool.query(`DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'school_users'::regclass AND conname = 'school_users_school_id_fkey') THEN
+        ALTER TABLE school_users ADD CONSTRAINT school_users_school_id_fkey
+          FOREIGN KEY (school_id) REFERENCES schools(id);
+      END IF;
+    END
+  $$`);
+  await pool.query("CREATE INDEX IF NOT EXISTS school_users_school_id_idx ON school_users (school_id)");
   await pool.query("ALTER TABLE school_users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false");
   await pool.query("ALTER TABLE school_users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0");
   await pool.query(`ALTER TABLE school_users DROP CONSTRAINT IF EXISTS school_users_role_check`);
@@ -73,7 +133,7 @@ export async function initialiseSchoolCore() {
   )`);
   await pool.query("ALTER TABLE school_teacher_assignments ADD COLUMN IF NOT EXISTS periods_per_week INTEGER NOT NULL DEFAULT 0");
   const standardClasses = ["Kindergarten 1", "Kindergarten 2", "Kindergarten 3", ...Array.from({ length: 5 }, (_, index) => `Primary ${index + 1}`), ...Array.from({ length: 3 }, (_, index) => `JHS ${index + 1}`), ...Array.from({ length: 3 }, (_, index) => `SSS ${index + 1}`)];
-  for (const className of standardClasses) await pool.query("INSERT INTO school_classes (name) VALUES ($1) ON CONFLICT(name) DO NOTHING", [className]);
+  for (const className of schoolClassNames || standardClasses) await pool.query("INSERT INTO school_classes (name) VALUES ($1) ON CONFLICT(name) DO NOTHING", [className]);
   await pool.query(`CREATE TABLE IF NOT EXISTS school_curriculum_documents (
     id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, filename TEXT NOT NULL, class_id BIGINT REFERENCES school_classes(id) ON DELETE CASCADE,
     subject_id BIGINT REFERENCES school_subjects(id) ON DELETE CASCADE, term TEXT NOT NULL, academic_year TEXT,
@@ -133,7 +193,7 @@ export async function initialiseSchoolCore() {
   }
 }
 
-async function requireUser(req, res, next) {
+export async function requireUser(req, res, next) {
   const token = readToken(req.headers.authorization?.replace(/^Bearer\s+/i, ""));
   const user = token && await getUser(token.id);
   if (!user || Number(token.session_version || 0) !== Number(user.session_version)) return res.status(401).json({ success: false, message: "Please sign in to continue." });
@@ -141,6 +201,13 @@ async function requireUser(req, res, next) {
     return res.status(403).json({ success: false, code: "PASSWORD_CHANGE_REQUIRED", message: "Change your password to continue." });
   }
   req.user = user;
+  next();
+}
+
+export function requireAdmin(req, res, next) {
+  if (!["principal", "admin"].includes(req.user?.role)) {
+    return res.status(403).json({ success: false, message: "You do not have permission for this action." });
+  }
   next();
 }
 
@@ -182,7 +249,7 @@ router.post("/auth/signup", async (req, res) => {
     if (account.rows.length) return res.status(409).json({ success: false, message: "A parent account is already linked to this student record." });
   }
   try {
-    const created = await pool.query(`INSERT INTO school_users (username,password_hash,role,display_name,staff_id,student_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,username,role,display_name,staff_id,student_id`, [username.trim(), passwordHash(password), role, display_name.trim(), staff_id?.trim() || null, student_id?.trim() || null]);
+    const created = await pool.query(`INSERT INTO school_users (username,password_hash,role,display_name,staff_id,student_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,school_id,username,role,display_name,staff_id,student_id`, [username.trim(), passwordHash(password), role, display_name.trim(), staff_id?.trim() || null, student_id?.trim() || null]);
     const user = created.rows[0];
     if (role === "parent") {
       await pool.query(`INSERT INTO school_parent_student_links (parent_user_id, student_id, relation) VALUES ($1,$2,'Parent') ON CONFLICT(parent_user_id, student_id) DO NOTHING`, [user.id, student_id.trim()]);

@@ -3,13 +3,23 @@ import express from "express";
 import cors from "cors";
 
 import pool from "./db.js";
-import schoolCore, { initialiseSchoolCore } from "./schoolCore.js";
+import schoolCore, { initialiseSchoolCore, requireAdmin, requireUser } from "./schoolCore.js";
 
 const app = express();
 
-const PORT = 5000;
+const PORT = Number(process.env.PORT || 5000);
+const allowedOrigins = String(process.env.CORS_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-app.use(cors());
+if (process.env.NODE_ENV === "production" && !allowedOrigins.length) {
+  throw new Error("CORS_ORIGIN must be configured in production.");
+}
+
+app.use(cors({
+  origin: (origin, callback) => callback(null, !origin || !allowedOrigins.length || allowedOrigins.includes(origin)),
+}));
 
 app.use(
 
@@ -22,6 +32,7 @@ app.use(
 );
 
 app.use("/api", schoolCore);
+app.use("/api", requireUser, requireAdmin);
 
 
 
@@ -41,6 +52,7 @@ app.get("/", (req, res) => {
 
 });
 
+app.get("/healthz", (_req, res) => res.status(200).json({ status: "ok" }));
 
 
 app.get("/api/database-test", async (req, res) => {
@@ -3128,7 +3140,7 @@ app.get("/api/dashboard", async (req, res) => {
 // ============================================================
 
 initialiseSchoolCore()
-  .then(() => app.listen(PORT, () => console.log(`School Intelligence API running on http://localhost:${PORT}`)))
+  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`School Intelligence API listening on port ${PORT}`)))
   .catch((error) => {
     console.error("Unable to initialise School Intelligence data:", error);
     process.exit(1);

@@ -16,8 +16,7 @@ import {
 import * as XLSX from "xlsx";
 
 import AdminLayout from "./AdminLayout";
-
-const API_URL = "http://localhost:5000";
+import { apiFetch } from "./AuthContext";
 
 function StudentRecords() {
   const fileInputRef = useRef(null);
@@ -67,7 +66,7 @@ function StudentRecords() {
     setLoadingStudents(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/students`);
+      const response = await apiFetch("/api/students");
 
       const data = await response.json();
 
@@ -91,7 +90,7 @@ function StudentRecords() {
 
   async function loadStats() {
     try {
-      const response = await fetch(`${API_URL}/api/dashboard`);
+      const response = await apiFetch("/api/dashboard");
 
       const data = await response.json();
 
@@ -202,8 +201,8 @@ function StudentRecords() {
     try {
       const rows = await readSpreadsheet(file);
 
-      const response = await fetch(
-        `${API_URL}/api/import/analyze`,
+      const response = await apiFetch(
+        "/api/import/analyze",
         {
           method: "POST",
           headers: {
@@ -258,8 +257,8 @@ function StudentRecords() {
     setImportError("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/import/${importResult.batch_id}/commit`,
+      const response = await apiFetch(
+        `/api/import/${importResult.batch_id}/commit`,
         {
           method: "POST",
           headers: {
@@ -386,14 +385,14 @@ function StudentRecords() {
 
     try {
       const url = editingStudent
-        ? `${API_URL}/api/students/${editingStudent.id}`
-        : `${API_URL}/api/students`;
+        ? `/api/students/${editingStudent.id}`
+        : "/api/students";
 
       const method = editingStudent
         ? "PUT"
         : "POST";
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method,
         headers: {
           "Content-Type": "application/json",

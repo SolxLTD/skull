@@ -1,0 +1,50 @@
+databases:
+  - name: skul-smart-lectures-pilot-db
+    databaseName: smart_lectures_pilot
+    user: smart_lectures_pilot_user
+    plan: free
+
+services:
+  - type: web
+    name: skul-smart-lectures-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: skul-smart-lectures-pilot-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: INITIAL_PRINCIPAL_PASSWORD
+        sync: false
+      - key: INITIAL_SCHOOL_NAME
+        value: SMART LECTURES
+      - key: INITIAL_SCHOOL_SLUG
+        value: smart-lectures
+      - key: INITIAL_SCHOOL_ADDRESS
+        value: Km 5 Benin-Auchi Expressway, opposite Total Filling Station, Eyean Community
+      - key: INITIAL_CLASS_NAMES
+        value: '["WAEC/SSCE","JAMB"]'
+      - key: CORS_ORIGIN
+        value: https://skul-smart-lectures-web.onrender.com
+
+  - type: static
+    name: skul-smart-lectures-web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: skul-smart-lectures-api
+          property: host
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

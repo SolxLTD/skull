@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { useLocation, useNavigate } from "react-router-dom";
+import { apiFetch } from "./AuthContext";
 
 
 function ImportIntelligence() {
@@ -76,8 +77,8 @@ function ImportIntelligence() {
     try {
 
       const response =
-        await fetch(
-          "http://localhost:5000/api/import/analyze",
+        await apiFetch(
+          "/api/import/analyze",
           {
             method: "POST",
 
@@ -155,8 +156,8 @@ function ImportIntelligence() {
     try {
 
       const response =
-        await fetch(
-          `http://localhost:5000/api/import/${batchId}/commit`,
+        await apiFetch(
+          `/api/import/${batchId}/commit`,
           {
             method: "POST",
 

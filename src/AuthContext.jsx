@@ -1,7 +1,10 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 const AuthContext = createContext(null);
-const API_URL = "http://localhost:5000";
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+export const API_URL = (configuredApiUrl
+  ? (/^https?:\/\//i.test(configuredApiUrl) ? configuredApiUrl : `https://${configuredApiUrl}`)
+  : "http://localhost:5000").replace(/\/+$/, "");
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(() => {
