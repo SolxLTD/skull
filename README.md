@@ -1,3 +1,12 @@
+
+<img width="1459" height="841" alt="image" src="https://github.com/user-attachments/assets/60c75445-f713-4811-b7d0-f0ac0d13ac6c" />
+
+
+
+
+
+
+
 # Recorderpower — School Intelligence
 
 School record-keeping software for principals, staff, students, and parents.
@@ -42,4 +51,4 @@ Signed-in users can change their password from their workspace. Accounts issued 
 
 ## Parent fee payments
 
-Parent checkout uses Paystack. Configure `PAYSTACK_SECRET_KEY` in the server environment and set `APP_URL` to the public frontend origin used for the payment return URL. Keep the secret key on the server; never expose it through a `VITE_` variable. Without a key, parent checkout is disabled.
+Parent checkout uses school details. Configure
