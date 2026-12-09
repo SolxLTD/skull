@@ -41,10 +41,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_URL
-        fromService:
-          type: web
-          name: skul-smart-lectures-api
-          property: host
+        value: https://skul-smart-lectures-api.onrender.com
     routes:
       - type: rewrite
         source: /*
